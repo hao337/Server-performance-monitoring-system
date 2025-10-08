@@ -1,2 +1,16 @@
-# Server-performance-monitoring-system
-Low-performance multi-device monitoring of server operation status using the python environment
+# 使用介绍
+## 1. 下载安装
+### 1.1 安装Python
+- 下载Python安装包，安装Python3.8及以上版本，下载地址：https://www.python.org/downloads/。
+### 1.2 安装运行库
+- 双击"安装运行库.py"文件，自动安装所需的依赖。
+## 2. 运行程序
+- 双击"服务器监控系统.py"文件，启动服务器监控系统。
+- 系统开放本地10086端口。
+## 2.2 服务器地址设置
+- 服务器监控系统开放10086端口，默认情况下，服务器地址为本机地址.
+- 若使用公网IP地址，请在安全组，或外网端口映射对接10086端口。
+- 服务器地址 本地地址：127.0.0.1  公网地址：服务器公网IP地址 加 端口号：10086 或 安全组（外网）配置的端口号。
+### 3 监控网页
+- 访问本人个人网站或使用sever.html文件进行访问。
+- 输入服务器地址，点击"连接"按钮，即可开始监控。
