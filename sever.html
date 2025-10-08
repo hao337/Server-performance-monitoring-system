@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>系统监控中心</title>
+    <!-- 引入外部资源 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    
+    <!-- Tailwind配置 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        secondary: '#36CFC9',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F',
+                        success: '#00B42A',
+                        dark: '#1D2129',
+                        'light-dark': '#4E5969',
+                        'network-up': '#722ED1',    // 上传颜色 - 紫色
+                        'network-down': '#F5222D',  // 下载颜色 - 红色
+                    },
+                    fontFamily: {
+                        inter: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .card-shadow {
+                box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+            }
+            .stat-card {
+                @apply bg-white rounded-xl p-5 card-shadow transition-all duration-300 hover:shadow-lg;
+            }
+            .progress-bar {
+                @apply h-2 rounded-full transition-all duration-500 ease-out;
+            }
+            .pulse-animation {
+                animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+            }
+            @keyframes pulse {
+                0%, 100% { opacity: 1; }
+                50% { opacity: 0.5; }
+            }
+            .chart-container {
+                position: relative;
+                overflow: hidden;
+            }
+            .fixed-cpu-chart {
+                width: 100%;
+                max-width: 900px;
+                height: 400px;
+            }
+            .fixed-memory-chart {
+                width: 100%;
+                max-width: 400px;
+                height: 400px;
+            }
+            .fixed-network-chart {
+                width: 100%;
+                max-width: 900px;
+                height: 300px;
+            }
+            .core-bar {
+                @apply h-2 rounded-full mb-1;
+            }
+            .pagination-btn {
+                @apply px-3 py-1 rounded border border-gray-200 hover:bg-primary/5 hover:text-primary transition-colors;
+            }
+            .pagination-btn:disabled {
+                @apply opacity-50 cursor-not-allowed hover:bg-transparent hover:text-inherit;
+            }
+            .network-speed-indicator {
+                @apply flex items-center text-sm font-medium;
+            }
+            .traffic-arrow {
+                @apply mr-1 transform transition-transform duration-500;
+            }
+            .traffic-arrow.up {
+                @apply text-network-up;
+            }
+            .traffic-arrow.down {
+                @apply text-network-down rotate-180;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 font-inter text-dark min-h-screen">
+    <!-- 顶部导航 -->
+    <header class="bg-white shadow-sm fixed top-0 left-0 right-0 z-50">
+        <div class="container mx-auto px-4 py-3 flex flex-wrap justify-between items-center">
+            <div class="flex items-center space-x-2 mb-2 sm:mb-0">
+                <i class="fa fa-server text-primary text-2xl"></i>
+                <h1 class="text-xl font-bold text-dark">系统监控中心</h1>
+            </div>
+            <div class="flex flex-col sm:flex-row items-center space-x-4 w-full sm:w-auto">
+                <!-- 服务器地址配置 -->
+                <div class="flex items-center w-full sm:w-auto mb-2 sm:mb-0">
+                    <div id="server-address-display" class="text-sm bg-gray-100 px-3 py-1.5 rounded-l-lg border border-r-0 border-gray-200 w-full sm:w-64 truncate">
+                        http://localhost:10086
+                    </div>
+                    <input type="text" id="server-address-input" 
+                           class="hidden text-sm px-3 py-1.5 rounded-l-lg border border-r-0 border-gray-200 w-full sm:w-64 focus:outline-none focus:ring-1 focus:ring-primary"
+                           placeholder="输入服务器地址">
+                    <button id="edit-server-btn" class="bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 rounded-r-lg transition-colors border border-gray-200">
+                        <i class="fa fa-pencil"></i>
+                    </button>
+                    <button id="cancel-server-btn" class="hidden bg-gray-100 hover:bg-gray-200 text-light-dark px-3 py-1.5 transition-colors border border-r-0 border-gray-200">
+                        <i class="fa fa-times"></i>
+                    </button>
+                    <button id="save-server-btn" class="hidden bg-success/10 hover:bg-success/20 text-success px-3 py-1.5 rounded-r-lg transition-colors border border-gray-200">
+                        <i class="fa fa-check"></i>
+                    </button>
+                </div>
+                
+                <div class="flex items-center">
+                    <div class="hidden md:flex items-center text-light-dark mr-2">
+                        <i class="fa fa-refresh mr-1"></i>
+                        <span id="refresh-status">自动刷新中</span>
+                    </div>
+                    <div class="flex items-center">
+                        <span id="connection-status" class="hidden md:inline-block mr-2 text-sm px-2 py-1 rounded-full bg-success/10 text-success">
+                            <i class="fa fa-check-circle"></i> 已连接
+                        </span>
+                        <button id="refresh-btn" class="bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1 rounded-lg transition-colors">
+                            <i class="fa fa-refresh"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="container mx-auto px-4 pt-32 pb-16">
+        <!-- 状态概览 - 增加了网络状态卡片 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <!-- 系统状态卡片 -->
+            <div class="stat-card">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <p class="text-light-dark text-sm">系统状态</p>
+                        <h3 id="system-status" class="text-2xl font-bold mt-1">正常运行中</h3>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center text-success">
+                        <i class="fa fa-check"></i>
+                    </div>
+                </div>
+                <div class="text-sm text-light-dark">
+                    <p><i class="fa fa-clock-o mr-1"></i> 最后更新: <span id="last-update">-</span></p>
+                    <p><i class="fa fa-refresh mr-1"></i> 刷新间隔: <span id="refresh-interval">5秒</span></p>
+                </div>
+            </div>
+
+            <!-- CPU使用率卡片 -->
+            <div class="stat-card">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <p class="text-light-dark text-sm">CPU使用率</p>
+                        <h3 id="cpu-usage" class="text-2xl font-bold mt-1">--%</h3>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                        <i class="fa fa-microchip"></i>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-100 rounded-full h-2 mb-1">
+                    <div id="cpu-progress" class="progress-bar bg-primary" style="width: 0%"></div>
+                </div>
+                <div class="text-xs text-light-dark flex justify-between">
+                    <span id="cpu-status">正常</span>
+                    <span id="cpu-cores">核心数: --</span>
+                </div>
+            </div>
+
+            <!-- 内存使用率卡片 -->
+            <div class="stat-card">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <p class="text-light-dark text-sm">内存使用率</p>
+                        <h3 id="memory-usage" class="text-2xl font-bold mt-1">--%</h3>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-secondary/10 flex items-center justify-center text-secondary">
+                        <i class="fa fa-memory"></i>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-100 rounded-full h-2 mb-1">
+                    <div id="memory-progress" class="progress-bar bg-secondary" style="width: 0%"></div>
+                </div>
+                <div class="text-xs text-light-dark">
+                    <span id="memory-details">已用: -- GB / 总量: -- GB</span>
+                </div>
+            </div>
+
+            <!-- 新增：网络状态卡片 -->
+            <div class="stat-card">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <p class="text-light-dark text-sm">网络状态</p>
+                        <h3 id="network-status" class="text-2xl font-bold mt-1">已连接</h3>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-network-up/10 flex items-center justify-center text-network-up">
+                        <i class="fa fa-wifi"></i>
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    <div class="network-speed-indicator">
+                        <i class="fa fa-arrow-up traffic-arrow up"></i>
+                        <span>上传: <span id="upload-speed">--</span> KB/s</span>
+                    </div>
+                    <div class="network-speed-indicator">
+                        <i class="fa fa-arrow-up traffic-arrow down"></i>
+                        <span>下载: <span id="download-speed">--</span> KB/s</span>
+                    </div>
+                </div>
+                <div class="text-xs text-light-dark mt-2">
+                    <span id="network-interface">接口: --</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 图表和详细信息 -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+            <!-- CPU趋势图 -->
+            <div class="lg:col-span-2 stat-card flex flex-col items-center">
+                <div class="flex justify-between items-center mb-4 w-full">
+                    <h3 class="font-bold">CPU使用率趋势</h3>
+                    <div class="text-sm text-light-dark">
+                        <span class="mr-3"><i class="fa fa-clock-o mr-1"></i> 实时</span>
+                        <select id="cpu-chart-mode" class="bg-gray-100 border-none rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-primary">
+                            <option value="average">平均使用率</option>
+                            <option value="per-core">各核心使用率</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="chart-container fixed-cpu-chart">
+                    <canvas id="cpu-chart"></canvas>
+                    <div id="cpu-chart-loading" class="absolute inset-0 flex items-center justify-center bg-white/80 z-10">
+                        <i class="fa fa-spinner fa-spin text-primary text-2xl"></i>
+                    </div>
+                </div>
+                
+                <!-- CPU核心详情 -->
+                <div id="cpu-cores-details" class="w-full mt-4 space-y-2 hidden">
+                    <h4 class="text-sm font-medium text-light-dark mb-2">各核心使用率:</h4>
+                    <div id="cpu-cores-bars" class="space-y-2">
+                        <!-- 核心使用率条将动态生成 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 内存趋势图 -->
+            <div class="stat-card flex flex-col items-center">
+                <div class="flex justify-between items-center mb-4 w-full">
+                    <h3 class="font-bold">内存使用趋势</h3>
+                    <div class="text-sm text-light-dark">
+                        <span><i class="fa fa-clock-o mr-1"></i> 实时</span>
+                    </div>
+                </div>
+                <div class="chart-container fixed-memory-chart">
+                    <canvas id="memory-chart"></canvas>
+                    <div id="memory-chart-loading" class="absolute inset-0 flex items-center justify-center bg-white/80 z-10">
+                        <i class="fa fa-spinner fa-spin text-secondary text-2xl"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 新增：网络监控区域 -->
+        <div class="stat-card mb-8">
+            <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-6 gap-4">
+                <h3 class="font-bold text-lg">网络状态监控</h3>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="text-sm bg-network-up/10 text-network-up px-3 py-1 rounded-full">
+                        总上传: <span id="total-upload">--</span> MB
+                    </div>
+                    <div class="text-sm bg-network-down/10 text-network-down px-3 py-1 rounded-full">
+                        总下载: <span id="total-download">--</span> MB
+                    </div>
+                    <div class="text-sm bg-gray-100 px-3 py-1 rounded-full">
+                        接口数: <span id="total-interfaces">--</span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 网络流量趋势图 -->
+            <div class="chart-container fixed-network-chart mb-6">
+                <canvas id="network-chart"></canvas>
+                <div id="network-chart-loading" class="absolute inset-0 flex items-center justify-center bg-white/80 z-10">
+                    <i class="fa fa-spinner fa-spin text-network-up text-2xl"></i>
+                </div>
+            </div>
+            
+            <!-- 网络接口详情 -->
+            <div class="overflow-x-auto">
+                <table class="min-w-full">
+                    <thead>
+                        <tr class="bg-gray-50 border-b">
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">接口名称</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">IP地址</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">MAC地址</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">状态</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">速度</th>
+                        </tr>
+                    </thead>
+                    <tbody id="network-interfaces-table-body" class="bg-white divide-y divide-gray-100">
+                        <tr>
+                            <td colspan="5" class="py-8 text-center text-light-dark">
+                                <i class="fa fa-spinner fa-spin mr-2"></i>加载网络接口数据中...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- CPU详细信息 -->
+        <div class="stat-card mb-6">
+            <h3 class="font-bold text-lg mb-4">CPU详细信息</h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <p class="text-sm text-light-dark">处理器型号</p>
+                    <p id="cpu-model" class="font-medium">--</p>
+                </div>
+                <div>
+                    <p class="text-sm text-light-dark">核心/线程数</p>
+                    <p id="cpu-threads" class="font-medium">--</p>
+                </div>
+                <div>
+                    <p class="text-sm text-light-dark">当前频率</p>
+                    <p id="cpu-frequency" class="font-medium">-- GHz</p>
+                </div>
+                <div>
+                    <p class="text-sm text-light-dark">用户使用率</p>
+                    <p id="cpu-user" class="font-medium text-success">--%</p>
+                </div>
+                <div>
+                    <p class="text-sm text-light-dark">系统使用率</p>
+                    <p id="cpu-system" class="font-medium text-primary">--%</p>
+                </div>
+                <div>
+                    <p class="text-sm text-light-dark">空闲率</p>
+                    <p id="cpu-idle" class="font-medium text-light-dark">--%</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 端口监控 -->
+        <div class="stat-card">
+            <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-6 gap-4">
+                <h3 class="font-bold text-lg">端口连接监控</h3>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="text-sm bg-primary/10 text-primary px-3 py-1 rounded-full">
+                        总连接数: <span id="total-connections">--</span>
+                    </div>
+                    <div class="text-sm bg-gray-100 px-3 py-1 rounded-full">
+                        端口数: <span id="total-ports">--</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="overflow-x-auto">
+                <table class="min-w-full">
+                    <thead>
+                        <tr class="bg-gray-50 border-b">
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">端口</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">连接数</th>
+                            <th class="py-3 px-4 text-left text-xs font-medium text-light-dark uppercase tracking-wider">状态分布</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ports-table-body" class="bg-white divide-y divide-gray-100">
+                        <tr>
+                            <td colspan="3" class="py-8 text-center text-light-dark">
+                                <i class="fa fa-spinner fa-spin mr-2"></i>加载端口数据中...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- 分页控制器 -->
+            <div id="ports-pagination" class="flex justify-between items-center mt-4 hidden">
+                <div class="text-sm text-light-dark">
+                    显示 <span id="ports-showing-range">0-0</span> 条，共 <span id="ports-total-count">0</span> 条
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="prev-page" class="pagination-btn" disabled>
+                        <i class="fa fa-chevron-left"></i> 上一页
+                    </button>
+                    <span class="text-sm">
+                        第 <span id="current-page">1</span> / <span id="total-pages">1</span> 页
+                    </span>
+                    <button id="next-page" class="pagination-btn" disabled>
+                        下一页 <i class="fa fa-chevron-right"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 页脚 -->
+    <footer class="bg-white border-t py-4">
+        <div class="container mx-auto px-4 text-center text-light-dark text-sm">
+            <p>系统监控中心 &copy; 2023</p>
+        </div>
+    </footer>
+    <script src="../js/sever.js"></script>
+</body>
+</html>
