@@ -415,6 +415,1605 @@
             <p>系统监控中心 &copy; 2023</p>
         </div>
     </footer>
-    <script src="../js/sever.js"></script>
+    <script>
+		        // 服务器地址管理
+		        let API_BASE_URL = localStorage.getItem('serverAddress') || 'http://localhost:10086';
+		        let MONITOR_API = `${API_BASE_URL}/api/light-monitor`;
+		        let HEALTH_API = `${API_BASE_URL}/api/health`;
+		        
+		        // 端口连接状态中英文映射
+		        const connectionStatusMap = {
+		            'LISTEN': '监听',
+		            'ESTABLISHED': '已建立',
+		            'TIME_WAIT': '超时等待',
+		            'CLOSE_WAIT': '关闭等待',
+		            'SYN_SENT': '同步发送',
+		            'SYN_RECV': '同步接收',
+		            'FIN_WAIT1': '终止等待1',
+		            'FIN_WAIT2': '终止等待2',
+		            'CLOSING': '关闭中',
+		            'LAST_ACK': '最后确认'
+		        };
+		        
+		        // 数据存储 - 增加了网络数据
+		        const cpuData = { 
+		            labels: [], 
+		            average: [],  // 平均使用率
+		            cores: {},    // 各核心使用率
+		            user: [],     // 用户空间使用率
+		            system: []    // 系统空间使用率
+		        };
+		        const memoryData = { labels: [], values: [] };
+		        const networkData = { 
+		            labels: [], 
+		            upload: [],   // 上传速度 (KB/s)
+		            download: []  // 下载速度 (KB/s)
+		        };
+		        
+		        // 端口数据分页管理
+		        const portPagination = {
+		            currentPage: 1,
+		            itemsPerPage: 8,  // 每页显示8个端口
+		            totalItems: 0,
+		            totalPages: 1,
+		            allPorts: []  // 存储所有端口数据
+		        };
+		        
+		        // 图表实例 - 增加了网络图表
+		        let cpuChart = null;
+		        let memoryChart = null;
+		        let networkChart = null;
+		        
+		        // 图表固定尺寸
+		        const CHART_SIZES = {
+		            cpu: { width: 900, height: 400 },
+		            memory: { width: 400, height: 400 },
+		            network: { width: 900, height: 300 }
+		        };
+		        
+		        // 监控配置
+		        const CPU_MONITOR_CONFIG = {
+		            sampleCount: 5,  // 每次采样次数
+		            sampleInterval: 1000,  // 采样间隔(ms)
+		            chartMode: 'average'  // 图表模式: 'average' 或 'per-core'
+		        };
+		        
+		        // 网络监控配置
+		        const NETWORK_MONITOR_CONFIG = {
+		            sampleCount: 3,  // 网络速度采样次数
+		            sampleInterval: 500  // 网络采样间隔(ms)
+		        };
+		        
+		        // 刷新间隔ID
+		        let refreshIntervalId = null;
+		        let refreshInterval = 5000; // 默认5秒
+		        
+		        // 初始化服务器地址显示
+		        function initServerAddressDisplay() {
+		            document.getElementById('server-address-display').textContent = API_BASE_URL;
+		            document.getElementById('server-address-input').value = API_BASE_URL;
+		        }
+		        
+		        // 切换到编辑服务器地址模式
+		        function switchToEditMode() {
+		            document.getElementById('server-address-display').classList.add('hidden');
+		            document.getElementById('server-address-input').classList.remove('hidden');
+		            document.getElementById('edit-server-btn').classList.add('hidden');
+		            document.getElementById('cancel-server-btn').classList.remove('hidden');
+		            document.getElementById('save-server-btn').classList.remove('hidden');
+		            document.getElementById('server-address-input').focus();
+		        }
+		        
+		        // 取消编辑模式
+		        function cancelEditMode() {
+		            document.getElementById('server-address-input').value = API_BASE_URL; // 恢复原值
+		            switchToDisplayMode();
+		        }
+		        
+		        // 切换到显示服务器地址模式
+		        function switchToDisplayMode() {
+		            document.getElementById('server-address-display').classList.remove('hidden');
+		            document.getElementById('server-address-input').classList.add('hidden');
+		            document.getElementById('edit-server-btn').classList.remove('hidden');
+		            document.getElementById('cancel-server-btn').classList.add('hidden');
+		            document.getElementById('save-server-btn').classList.add('hidden');
+		        }
+		        
+		        // 验证服务器地址格式
+		        function validateServerAddress(address) {
+		            if (!address) return false;
+		            
+		            // 简单URL验证正则
+		            const urlRegex = /^(http|https):\/\/[^ "]+$/;
+		            return urlRegex.test(address);
+		        }
+		        
+		        // 保存服务器地址并动态切换
+		        function saveServerAddress() {
+		            let newAddress = document.getElementById('server-address-input').value.trim();
+		            
+		            // 验证地址格式
+		            if (!newAddress) {
+		                alert('服务器地址不能为空');
+		                return;
+		            }
+		            
+		            // 自动添加协议头
+		            if (!newAddress.startsWith('http://') && !newAddress.startsWith('https://')) {
+		                newAddress = 'http://' + newAddress;
+		            }
+		            
+		            // 再次验证格式
+		            if (!validateServerAddress(newAddress)) {
+		                alert('服务器地址格式不正确，请检查');
+		                return;
+		            }
+		            
+		            // 如果地址没有变化，无需处理
+		            if (newAddress === API_BASE_URL) {
+		                switchToDisplayMode();
+		                return;
+		            }
+		            
+		            // 更新地址并保存到本地存储
+		            const oldAddress = API_BASE_URL;
+		            API_BASE_URL = newAddress;
+		            MONITOR_API = `${API_BASE_URL}/api/light-monitor`;
+		            HEALTH_API = `${API_BASE_URL}/api/health`;
+		            
+		            localStorage.setItem('serverAddress', API_BASE_URL);
+		            document.getElementById('server-address-display').textContent = API_BASE_URL;
+		            
+		            // 切换回显示模式
+		            switchToDisplayMode();
+		            
+		            // 显示切换中状态
+		            showConnectionStatus('切换服务器中...', 'warning');
+		            
+		            // 清除现有数据和定时器
+		            clearExistingData();
+		            
+		            // 动态切换到新服务器
+		            dynamicallySwitchServer();
+		        }
+		        
+		        // 清除现有数据 - 增加了网络数据清除
+		        function clearExistingData() {
+		            // 清除图表数据
+		            cpuData.labels = [];
+		            cpuData.average = [];
+		            cpuData.cores = {};
+		            cpuData.user = [];
+		            cpuData.system = [];
+		            
+		            memoryData.labels = [];
+		            memoryData.values = [];
+		            
+		            // 清除网络数据
+		            networkData.labels = [];
+		            networkData.upload = [];
+		            networkData.download = [];
+		            
+		            // 重置端口分页数据
+		            portPagination.currentPage = 1;
+		            portPagination.totalItems = 0;
+		            portPagination.totalPages = 1;
+		            portPagination.allPorts = [];
+		            
+		            // 显示加载状态
+		            document.getElementById('cpu-chart-loading').classList.remove('hidden');
+		            document.getElementById('memory-chart-loading').classList.remove('hidden');
+		            document.getElementById('network-chart-loading').classList.remove('hidden');
+		            
+		            if (cpuChart && memoryChart && networkChart) {
+		                cpuChart.update();
+		                memoryChart.update();
+		                networkChart.update();
+		            }
+		            
+		            // 清除状态显示
+		            document.getElementById('cpu-usage').textContent = '--%';
+		            document.getElementById('cpu-progress').style.width = '0%';
+		            document.getElementById('cpu-status').textContent = '切换中';
+		            document.getElementById('cpu-cores').textContent = '核心数: --';
+		            
+		            // 清除CPU详细信息
+		            document.getElementById('cpu-model').textContent = '--';
+		            document.getElementById('cpu-threads').textContent = '--';
+		            document.getElementById('cpu-frequency').textContent = '-- GHz';
+		            document.getElementById('cpu-user').textContent = '--%';
+		            document.getElementById('cpu-system').textContent = '--%';
+		            document.getElementById('cpu-idle').textContent = '--%';
+		            
+		            document.getElementById('memory-usage').textContent = '--%';
+		            document.getElementById('memory-progress').style.width = '0%';
+		            document.getElementById('memory-details').textContent = '切换中...';
+		            
+		            // 清除网络状态显示
+		            document.getElementById('network-status').textContent = '切换中';
+		            document.getElementById('upload-speed').textContent = '--';
+		            document.getElementById('download-speed').textContent = '--';
+		            document.getElementById('network-interface').textContent = '接口: --';
+		            document.getElementById('total-upload').textContent = '--';
+		            document.getElementById('total-download').textContent = '--';
+		            document.getElementById('total-interfaces').textContent = '--';
+		            
+		            // 清空网络接口表格
+		            const networkTableBody = document.getElementById('network-interfaces-table-body');
+		            networkTableBody.innerHTML = `
+		                <tr>
+		                    <td colspan="5" class="py-8 text-center text-light-dark">
+		                        <i class="fa fa-spinner fa-spin mr-2"></i>连接新服务器中...
+		                    </td>
+		                </tr>
+		            `;
+		            
+		            document.getElementById('total-connections').textContent = '--';
+		            document.getElementById('total-ports').textContent = '--';
+		            const portsTableBody = document.getElementById('ports-table-body');
+		            portsTableBody.innerHTML = `
+		                <tr>
+		                    <td colspan="3" class="py-8 text-center text-light-dark">
+		                        <i class="fa fa-spinner fa-spin mr-2"></i>连接新服务器中...
+		                    </td>
+		                </tr>
+		            `;
+		            
+		            // 隐藏分页控件
+		            document.getElementById('ports-pagination').classList.add('hidden');
+		            
+		            // 清除定时器
+		            if (refreshIntervalId) {
+		                clearInterval(refreshIntervalId);
+		                refreshIntervalId = null;
+		            }
+		        }
+		        
+		        // 动态切换到新服务器
+		        async function dynamicallySwitchServer() {
+		            try {
+		                // 先停止自动刷新
+		                if (refreshIntervalId) {
+		                    clearInterval(refreshIntervalId);
+		                }
+		                
+		                // 尝试连接新服务器
+		                showConnectionStatus('连接新服务器中...', 'warning');
+		                
+		                // 先检查健康状态
+		                const isHealthy = await checkHealthStatus();
+		                
+		                // 如果健康检查通过，获取监控数据
+		                if (isHealthy) {
+		                    const dataFetched = await fetchMonitorData();
+		                    if (dataFetched) {
+		                        // 设置新的自动刷新
+		                        setupAutoRefresh();
+		                        showConnectionStatus('已连接', 'success');
+		                    }
+		                } else {
+		                    // 健康检查失败，尝试直接获取监控数据
+		                    const dataFetched = await fetchMonitorData();
+		                    if (dataFetched) {
+		                        setupAutoRefresh();
+		                        showConnectionStatus('已连接', 'success');
+		                    } else {
+		                        showConnectionStatus('连接失败', 'error');
+		                        // 隐藏加载状态
+		                        document.getElementById('cpu-chart-loading').classList.add('hidden');
+		                        document.getElementById('memory-chart-loading').classList.add('hidden');
+		                        document.getElementById('network-chart-loading').classList.add('hidden');
+		                    }
+		                }
+		            } catch (error) {
+		                console.error('切换服务器失败:', error);
+		                showConnectionStatus('连接失败', 'error');
+		                // 隐藏加载状态
+		                document.getElementById('cpu-chart-loading').classList.add('hidden');
+		                document.getElementById('memory-chart-loading').classList.add('hidden');
+		                document.getElementById('network-chart-loading').classList.add('hidden');
+		            }
+		        }
+		        
+		        // 显示连接状态
+		        function showConnectionStatus(message, type) {
+		            const statusElem = document.getElementById('connection-status');
+		            
+		            let statusClass, icon;
+		            switch(type) {
+		                case 'success':
+		                    statusClass = 'bg-success/10 text-success';
+		                    icon = 'fa-check-circle';
+		                    break;
+		                case 'warning':
+		                    statusClass = 'bg-warning/10 text-warning pulse-animation';
+		                    icon = 'fa-spinner fa-spin';
+		                    break;
+		                case 'error':
+		                    statusClass = 'bg-danger/10 text-danger';
+		                    icon = 'fa-exclamation-circle';
+		                    break;
+		                default:
+		                    statusClass = 'bg-gray-100 text-light-dark';
+		                    icon = 'fa-question-circle';
+		            }
+		            
+		            statusElem.className = `hidden md:inline-block mr-2 text-sm px-2 py-1 rounded-full ${statusClass}`;
+		            statusElem.innerHTML = `<i class="fa ${icon}"></i> ${message}`;
+		        }
+		        
+		        // 初始化图表 - 增加了网络图表初始化
+		        function initCharts() {
+		            try {
+		                // 确保DOM元素已加载
+		                const cpuCanvas = document.getElementById('cpu-chart');
+		                const memoryCanvas = document.getElementById('memory-chart');
+		                const networkCanvas = document.getElementById('network-chart');
+		                
+		                if (!cpuCanvas || !memoryCanvas || !networkCanvas) {
+		                    throw new Error('图表Canvas元素未找到');
+		                }
+		                
+		                // 设置Canvas元素的固定尺寸
+		                cpuCanvas.width = CHART_SIZES.cpu.width;
+		                cpuCanvas.height = CHART_SIZES.cpu.height;
+		                memoryCanvas.width = CHART_SIZES.memory.width;
+		                memoryCanvas.height = CHART_SIZES.memory.height;
+		                networkCanvas.width = CHART_SIZES.network.width;
+		                networkCanvas.height = CHART_SIZES.network.height;
+		                
+		                // 清除旧图表实例（如果存在）
+		                if (cpuChart) cpuChart.destroy();
+		                if (memoryChart) memoryChart.destroy();
+		                if (networkChart) networkChart.destroy();
+		                
+		                // 为首次加载提供默认数据
+		                if (cpuData.labels.length === 0) {
+		                    const now = new Date();
+		                    // 添加一些初始数据点避免空图表
+		                    for (let i = 5; i >= 0; i--) {
+		                        const time = new Date(now - i * 1000 * 10);
+		                        const timeLabel = time.toLocaleTimeString();
+		                        
+		                        // CPU数据
+		                        cpuData.labels.push(timeLabel);
+		                        cpuData.average.push(null);
+		                        cpuData.user.push(null);
+		                        cpuData.system.push(null);
+		                        
+		                        // 初始化核心数据
+		                        const coreIds = Object.keys(cpuData.cores);
+		                        if (coreIds.length > 0) {
+		                            coreIds.forEach(coreId => {
+		                                if (!cpuData.cores[coreId]) cpuData.cores[coreId] = [];
+		                                cpuData.cores[coreId].push(null);
+		                            });
+		                        }
+		                        
+		                        // 内存数据
+		                        memoryData.labels.push(timeLabel);
+		                        memoryData.values.push(null);
+		                        
+		                        // 网络数据
+		                        networkData.labels.push(timeLabel);
+		                        networkData.upload.push(null);
+		                        networkData.download.push(null);
+		                    }
+		                }
+		                
+		                // 准备CPU图表数据
+		                let cpuDatasets = [];
+		                if (CPU_MONITOR_CONFIG.chartMode === 'average') {
+		                    // 平均模式
+		                    cpuDatasets = [
+		                        {
+		                            label: '平均使用率 (%)',
+		                            data: cpuData.average,
+		                            borderColor: '#165DFF',
+		                            backgroundColor: 'rgba(22, 93, 255, 0.1)',
+		                            tension: 0.4,
+		                            fill: true,
+		                            pointRadius: 2,
+		                            pointHoverRadius: 4
+		                        },
+		                        {
+		                            label: '用户空间 (%)',
+		                            data: cpuData.user,
+		                            borderColor: '#00B42A',
+		                            borderDash: [5, 5],
+		                            backgroundColor: 'transparent',
+		                            tension: 0.4,
+		                            fill: false,
+		                            pointRadius: 1,
+		                            pointHoverRadius: 3
+		                        },
+		                        {
+		                            label: '系统空间 (%)',
+		                            data: cpuData.system,
+		                            borderColor: '#FF7D00',
+		                            borderDash: [5, 5],
+		                            backgroundColor: 'transparent',
+		                            tension: 0.4,
+		                            fill: false,
+		                            pointRadius: 1,
+		                            pointHoverRadius: 3
+		                        }
+		                    ];
+		                } else {
+		                    // 各核心模式
+		                    cpuDatasets = Object.entries(cpuData.cores).map(([coreId, data], index) => {
+		                        // 生成不同的颜色
+		                        const hue = (index * 360 / Object.keys(cpuData.cores).length) % 360;
+		                        const color = `hsla(${hue}, 70%, 50%, 1)`;
+		                        const bgColor = `hsla(${hue}, 70%, 50%, 0.1)`;
+		                        
+		                        return {
+		                            label: `核心 ${coreId} (%)`,
+		                            data: data,
+		                            borderColor: color,
+		                            backgroundColor: bgColor,
+		                            tension: 0.4,
+		                            fill: true,
+		                            pointRadius: 2,
+		                            pointHoverRadius: 4
+		                        };
+		                    });
+		                }
+		                
+		                // CPU图表
+		                const cpuCtx = cpuCanvas.getContext('2d');
+		                cpuChart = new Chart(cpuCtx, {
+		                    type: 'line',
+		                    data: {
+		                        labels: cpuData.labels,
+		                        datasets: cpuDatasets
+		                    },
+		                    options: {
+		                        responsive: false, // 关闭响应式
+		                        maintainAspectRatio: false,
+		                        scales: {
+		                            y: {
+		                                beginAtZero: true,
+		                                max: 100,
+		                                ticks: { callback: v => v + '%' }
+		                            }
+		                        },
+		                        plugins: { 
+		                            legend: { 
+		                                display: CPU_MONITOR_CONFIG.chartMode === 'per-core' || cpuDatasets.length > 1,
+		                                position: 'top',
+		                                labels: {
+		                                    boxWidth: 10,
+		                                    usePointStyle: true
+		                                }
+		                            },
+		                            tooltip: {
+		                                callbacks: {
+		                                    label: function(context) {
+		                                        return `${context.dataset.label}: ${context.raw}%`;
+		                                    }
+		                                }
+		                            }
+		                        },
+		                        animation: {
+		                            duration: 500
+		                        }
+		                    }
+		                });
+		                
+		                // 内存图表
+		                const memoryCtx = memoryCanvas.getContext('2d');
+		                memoryChart = new Chart(memoryCtx, {
+		                    type: 'line',
+		                    data: {
+		                        labels: memoryData.labels,
+		                        datasets: [{
+		                            label: '内存使用率 (%)',
+		                            data: memoryData.values,
+		                            borderColor: '#36CFC9',
+		                            backgroundColor: 'rgba(54, 207, 201, 0.1)',
+		                            tension: 0.4,
+		                            fill: true,
+		                            pointRadius: 2,
+		                            pointHoverRadius: 4
+		                        }]
+		                    },
+		                    options: {
+		                        responsive: false, // 关闭响应式
+		                        maintainAspectRatio: false,
+		                        scales: {
+		                            y: {
+		                                beginAtZero: true,
+		                                max: 100,
+		                                ticks: { callback: v => v + '%' }
+		                            }
+		                        },
+		                        plugins: { 
+		                            legend: { display: false },
+		                            tooltip: {
+		                                callbacks: {
+		                                    label: function(context) {
+		                                        return `内存使用率: ${context.raw}%`;
+		                                    }
+		                                }
+		                            }
+		                        },
+		                        animation: {
+		                            duration: 500
+		                        }
+		                    }
+		                });
+		                
+		                // 网络图表 - 新增
+		                const networkCtx = networkCanvas.getContext('2d');
+		                networkChart = new Chart(networkCtx, {
+		                    type: 'line',
+		                    data: {
+		                        labels: networkData.labels,
+		                        datasets: [
+		                            {
+		                                label: '上传速度 (KB/s)',
+		                                data: networkData.upload,
+		                                borderColor: '#722ED1', // network-up 颜色
+		                                backgroundColor: 'rgba(114, 46, 209, 0.1)',
+		                                tension: 0.4,
+		                                fill: true,
+		                                pointRadius: 2,
+		                                pointHoverRadius: 4,
+		                                yAxisID: 'y'
+		                            },
+		                            {
+		                                label: '下载速度 (KB/s)',
+		                                data: networkData.download,
+		                                borderColor: '#F5222D', // network-down 颜色
+		                                backgroundColor: 'rgba(245, 34, 45, 0.1)',
+		                                tension: 0.4,
+		                                fill: true,
+		                                pointRadius: 2,
+		                                pointHoverRadius: 4,
+		                                yAxisID: 'y1'
+		                            }
+		                        ]
+		                    },
+		                    options: {
+		                        responsive: false, // 关闭响应式
+		                        maintainAspectRatio: false,
+		                        scales: {
+		                            y: {
+		                                type: 'linear',
+		                                display: true,
+		                                position: 'left',
+		                                title: {
+		                                    display: true,
+		                                    text: '上传速度 (KB/s)',
+		                                    color: '#722ED1'
+		                                },
+		                                beginAtZero: true
+		                            },
+		                            y1: {
+		                                type: 'linear',
+		                                display: true,
+		                                position: 'right',
+		                                title: {
+		                                    display: true,
+		                                    text: '下载速度 (KB/s)',
+		                                    color: '#F5222D'
+		                                },
+		                                beginAtZero: true,
+		                                grid: {
+		                                    drawOnChartArea: false // 不在另一个y轴上绘制网格
+		                                }
+		                            }
+		                        },
+		                        plugins: { 
+		                            legend: { 
+		                                display: true,
+		                                position: 'top',
+		                                labels: {
+		                                    boxWidth: 10,
+		                                    usePointStyle: true
+		                                }
+		                            },
+		                            tooltip: {
+		                                callbacks: {
+		                                    label: function(context) {
+		                                        return `${context.dataset.label}: ${context.raw}`;
+		                                    }
+		                                }
+		                            }
+		                        },
+		                        animation: {
+		                            duration: 500
+		                        }
+		                    }
+		                });
+		                
+		                // 显示核心详情区域（如果有核心数据）
+		                if (Object.keys(cpuData.cores).length > 0) {
+		                    document.getElementById('cpu-cores-details').classList.remove('hidden');
+		                }
+		                
+		                return true;
+		            } catch (error) {
+		                console.error('图表初始化失败:', error);
+		                return false;
+		            }
+		        }
+		        
+		        // 更新图表数据 - 增加了网络图表更新
+		        function updateCharts(newData) {
+		            try {
+		                // 确保图表实例已创建
+		                if (!cpuChart || !memoryChart || !networkChart) {
+		                    // 如果图表未初始化，尝试重新初始化
+		                    const initSuccess = initCharts();
+		                    if (!initSuccess) return;
+		                }
+		                
+		                const now = new Date();
+		                const timeLabel = now.toLocaleTimeString();
+		                
+		                // 限制数据点数量为30个
+		                const maxDataPoints = 30;
+		                
+		                // 更新CPU数据
+		                if (cpuData.labels.length >= maxDataPoints) {
+		                    cpuData.labels.shift();
+		                    cpuData.average.shift();
+		                    cpuData.user.shift();
+		                    cpuData.system.shift();
+		                    
+		                    // 移除各核心的旧数据
+		                    Object.keys(cpuData.cores).forEach(coreId => {
+		                        cpuData.cores[coreId].shift();
+		                    });
+		                }
+		                
+		                // 更新内存数据
+		                if (memoryData.labels.length >= maxDataPoints) {
+		                    memoryData.labels.shift();
+		                    memoryData.values.shift();
+		                }
+		                
+		                // 更新网络数据
+		                if (networkData.labels.length >= maxDataPoints) {
+		                    networkData.labels.shift();
+		                    networkData.upload.shift();
+		                    networkData.download.shift();
+		                }
+		                
+		                // 添加新CPU数据
+		                if (newData.cpuUsage !== null && !isNaN(newData.cpuUsage)) {
+		                    cpuData.labels.push(timeLabel);
+		                    cpuData.average.push(newData.cpuUsage);
+		                    cpuData.user.push(newData.cpuUser);
+		                    cpuData.system.push(newData.cpuSystem);
+		                    
+		                    // 添加各核心数据
+		                    if (newData.cpuCores) {
+		                        Object.entries(newData.cpuCores).forEach(([coreId, usage]) => {
+		                            if (!cpuData.cores[coreId]) {
+		                                cpuData.cores[coreId] = [];
+		                                // 填充历史数据为null
+		                                for (let i = 0; i < cpuData.labels.length - 1; i++) {
+		                                    cpuData.cores[coreId].push(null);
+		                                }
+		                            }
+		                            cpuData.cores[coreId].push(usage);
+		                        });
+		                    }
+		                }
+		                
+		                // 添加新内存数据
+		                if (newData.memoryUsage !== null && !isNaN(newData.memoryUsage)) {
+		                    memoryData.labels.push(timeLabel);
+		                    memoryData.values.push(newData.memoryUsage);
+		                }
+		                
+		                // 添加新网络数据 - 新增
+		                if (newData.networkUpload !== null && newData.networkDownload !== null && 
+		                    !isNaN(newData.networkUpload) && !isNaN(newData.networkDownload)) {
+		                    networkData.labels.push(timeLabel);
+		                    networkData.upload.push(newData.networkUpload);
+		                    networkData.download.push(newData.networkDownload);
+		                    
+		                    // 添加速度动画效果
+		                    animateNetworkSpeed(newData.networkUpload, newData.networkDownload);
+		                }
+		                
+		                // 更新CPU图表数据集
+		                let cpuDatasets = [];
+		                if (CPU_MONITOR_CONFIG.chartMode === 'average') {
+		                    cpuDatasets = [
+		                        {
+		                            label: '平均使用率 (%)',
+		                            data: cpuData.average,
+		                            borderColor: '#165DFF',
+		                            backgroundColor: 'rgba(22, 93, 255, 0.1)',
+		                            tension: 0.4,
+		                            fill: true,
+		                            pointRadius: 2,
+		                            pointHoverRadius: 4
+		                        },
+		                        {
+		                            label: '用户空间 (%)',
+		                            data: cpuData.user,
+		                            borderColor: '#00B42A',
+		                            borderDash: [5, 5],
+		                            backgroundColor: 'transparent',
+		                            tension: 0.4,
+		                            fill: false,
+		                            pointRadius: 1,
+		                            pointHoverRadius: 3
+		                        },
+		                        {
+		                            label: '系统空间 (%)',
+		                            data: cpuData.system,
+		                            borderColor: '#FF7D00',
+		                            borderDash: [5, 5],
+		                            backgroundColor: 'transparent',
+		                            tension: 0.4,
+		                            fill: false,
+		                            pointRadius: 1,
+		                            pointHoverRadius: 3
+		                        }
+		                    ];
+		                } else {
+		                    cpuDatasets = Object.entries(cpuData.cores).map(([coreId, data], index) => {
+		                        const hue = (index * 360 / Object.keys(cpuData.cores).length) % 360;
+		                        const color = `hsla(${hue}, 70%, 50%, 1)`;
+		                        const bgColor = `hsla(${hue}, 70%, 50%, 0.1)`;
+		                        
+		                        return {
+		                            label: `核心 ${coreId} (%)`,
+		                            data: data,
+		                            borderColor: color,
+		                            backgroundColor: bgColor,
+		                            tension: 0.4,
+		                            fill: true,
+		                            pointRadius: 2,
+		                            pointHoverRadius: 4
+		                        };
+		                    });
+		                }
+		                
+		                // 更新图表
+		                cpuChart.data.labels = cpuData.labels;
+		                cpuChart.data.datasets = cpuDatasets;
+		                cpuChart.options.plugins.legend.display = CPU_MONITOR_CONFIG.chartMode === 'per-core' || cpuDatasets.length > 1;
+		                cpuChart.update();
+		                
+		                memoryChart.data.labels = memoryData.labels;
+		                memoryChart.data.datasets[0].data = memoryData.values;
+		                memoryChart.update();
+		                
+		                // 更新网络图表 - 新增
+		                networkChart.data.labels = networkData.labels;
+		                networkChart.data.datasets[0].data = networkData.upload;
+		                networkChart.data.datasets[1].data = networkData.download;
+		                networkChart.update();
+		                
+		                // 更新CPU核心进度条
+		                updateCoresProgressBars(newData.cpuCores);
+		                
+		                // 隐藏加载状态
+		                document.getElementById('cpu-chart-loading').classList.add('hidden');
+		                document.getElementById('memory-chart-loading').classList.add('hidden');
+		                document.getElementById('network-chart-loading').classList.add('hidden');
+		                
+		            } catch (error) {
+		                console.error('图表更新失败:', error);
+		            }
+		        }
+		        
+		        // 网络速度动画效果 - 新增
+		        function animateNetworkSpeed(upload, download) {
+		            // 为上传和下载箭头添加动画
+		            const upArrow = document.querySelector('.traffic-arrow.up');
+		            const downArrow = document.querySelector('.traffic-arrow.down');
+		            
+		            if (upArrow && upload > 0) {
+		                upArrow.classList.add('scale-125');
+		                setTimeout(() => upArrow.classList.remove('scale-125'), 300);
+		            }
+		            
+		            if (downArrow && download > 0) {
+		                downArrow.classList.add('scale-125');
+		                setTimeout(() => downArrow.classList.remove('scale-125'), 300);
+		            }
+		        }
+		        
+		        // 更新CPU核心进度条
+		        function updateCoresProgressBars(coreData) {
+		            if (!coreData) return;
+		            
+		            const coresContainer = document.getElementById('cpu-cores-bars');
+		            coresContainer.innerHTML = ''; // 清空现有内容
+		            
+		            // 为每个核心创建进度条
+		            Object.entries(coreData).forEach(([coreId, usage]) => {
+		                // 根据使用率设置颜色
+		                let barColor = 'bg-success';
+		                if (usage > 80) {
+		                    barColor = 'bg-danger';
+		                } else if (usage > 50) {
+		                    barColor = 'bg-warning';
+		                } else {
+		                    barColor = 'bg-primary';
+		                }
+		                
+		                const coreElement = document.createElement('div');
+		                coreElement.className = 'flex flex-col';
+		                coreElement.innerHTML = `
+		                    <div class="flex justify-between text-xs mb-1">
+		                        <span>核心 ${coreId}</span>
+		                        <span>${usage}%</span>
+		                    </div>
+		                    <div class="w-full bg-gray-100 rounded-full h-1.5">
+		                        <div class="core-bar ${barColor}" style="width: ${usage}%"></div>
+		                    </div>
+		                `;
+		                
+		                coresContainer.appendChild(coreElement);
+		            });
+		            
+		            // 显示核心详情区域
+		            document.getElementById('cpu-cores-details').classList.remove('hidden');
+		        }
+		        
+		        // 多次采样CPU数据以提高准确性
+		        async function sampleCPUData(cpuInfo) {
+		            try {
+		                // 如果没有核心数据，直接返回单次数据
+		                if (!cpuInfo['核心使用率(%)']) {
+		                    return {
+		                        usage: cpuInfo['总体使用率(%)'],
+		                        user: cpuInfo['用户使用率(%)'] || null,
+		                        system: cpuInfo['系统使用率(%)'] || null,
+		                        cores: null
+		                    };
+		                }
+		                
+		                // 进行多次采样
+		                const samples = [];
+		                for (let i = 0; i < CPU_MONITOR_CONFIG.sampleCount; i++) {
+		                    // 第一次采样使用已有的数据
+		                    if (i === 0) {
+		                        samples.push({
+		                            usage: cpuInfo['总体使用率(%)'],
+		                            user: cpuInfo['用户使用率(%)'] || null,
+		                            system: cpuInfo['系统使用率(%)'] || null,
+		                            cores: cpuInfo['核心使用率(%)']
+		                        });
+		                    } else {
+		                        // 后续采样需要重新获取数据
+		                        const response = await fetch(MONITOR_API);
+		                        if (!response.ok) continue;
+		                        
+		                        const data = await response.json();
+		                        if (data.状态 === '成功' && data['CPU信息']) {
+		                            const newCpuInfo = data['CPU信息'];
+		                            samples.push({
+		                                usage: newCpuInfo['总体使用率(%)'],
+		                                user: newCpuInfo['用户使用率(%)'] || null,
+		                                system: newCpuInfo['系统使用率(%)'] || null,
+		                                cores: newCpuInfo['核心使用率(%)']
+		                            });
+		                        }
+		                    }
+		                    
+		                    // 采样间隔
+		                    if (i < CPU_MONITOR_CONFIG.sampleCount - 1) {
+		                        await new Promise(resolve => setTimeout(resolve, CPU_MONITOR_CONFIG.sampleInterval));
+		                    }
+		                }
+		                
+		                // 计算平均值
+		                let avgUsage = 0;
+		                let avgUser = 0;
+		                let avgSystem = 0;
+		                const coreAvgs = {};
+		                
+		                // 初始化核心平均值对象
+		                if (samples[0].cores) {
+		                    Object.keys(samples[0].cores).forEach(coreId => {
+		                        coreAvgs[coreId] = 0;
+		                    });
+		                }
+		                
+		                // 累加所有样本
+		                samples.forEach(sample => {
+		                    avgUsage += sample.usage;
+		                    
+		                    if (sample.user !== null) avgUser += sample.user;
+		                    if (sample.system !== null) avgSystem += sample.system;
+		                    
+		                    if (sample.cores) {
+		                        Object.entries(sample.cores).forEach(([coreId, usage]) => {
+		                            coreAvgs[coreId] += usage;
+		                        });
+		                    }
+		                });
+		                
+		                // 计算平均值
+		                const validSamples = samples.length;
+		                avgUsage = Math.round((avgUsage / validSamples) * 10) / 10; // 保留一位小数
+		                avgUser = sample.user !== null ? Math.round((avgUser / validSamples) * 10) / 10 : null;
+		                avgSystem = sample.system !== null ? Math.round((avgSystem / validSamples) * 10) / 10 : null;
+		                
+		                // 计算各核心平均值
+		                Object.keys(coreAvgs).forEach(coreId => {
+		                    coreAvgs[coreId] = Math.round((coreAvgs[coreId] / validSamples) * 10) / 10;
+		                });
+		                
+		                return {
+		                    usage: avgUsage,
+		                    user: avgUser,
+		                    system: avgSystem,
+		                    cores: coreAvgs
+		                };
+		            } catch (error) {
+		                console.error('CPU数据采样失败:', error);
+		                // 失败时返回单次数据
+		                return {
+		                    usage: cpuInfo['总体使用率(%)'],
+		                    user: cpuInfo['用户使用率(%)'] || null,
+		                    system: cpuInfo['系统使用率(%)'] || null,
+		                    cores: cpuInfo['核心使用率(%)'] || null
+		                };
+		            }
+		        }
+		        
+		        // 多次采样网络数据以提高准确性 - 新增
+		        async function sampleNetworkData(networkInfo) {
+		            try {
+		                // 如果没有网络数据，直接返回null
+		                if (!networkInfo['上传速度(KB/s)'] || !networkInfo['下载速度(KB/s)']) {
+		                    return {
+		                        upload: null,
+		                        download: null
+		                    };
+		                }
+		                
+		                // 进行多次采样
+		                const samples = [];
+		                samples.push({
+		                    upload: networkInfo['上传速度(KB/s)'],
+		                    download: networkInfo['下载速度(KB/s)']
+		                });
+		                
+		                // 进行额外采样
+		                for (let i = 1; i < NETWORK_MONITOR_CONFIG.sampleCount; i++) {
+		                    // 采样间隔
+		                    await new Promise(resolve => setTimeout(resolve, NETWORK_MONITOR_CONFIG.sampleInterval));
+		                    
+		                    // 获取新数据
+		                    const response = await fetch(MONITOR_API);
+		                    if (!response.ok) continue;
+		                    
+		                    const data = await response.json();
+		                    if (data.状态 === '成功' && data['网络信息']) {
+		                        const newNetworkInfo = data['网络信息'];
+		                        samples.push({
+		                            upload: newNetworkInfo['上传速度(KB/s)'],
+		                            download: newNetworkInfo['下载速度(KB/s)']
+		                        });
+		                    }
+		                }
+		                
+		                // 计算平均值
+		                let avgUpload = 0;
+		                let avgDownload = 0;
+		                
+		                // 累加所有样本
+		                samples.forEach(sample => {
+		                    avgUpload += sample.upload;
+		                    avgDownload += sample.download;
+		                });
+		                
+		                // 计算平均值（保留一位小数）
+		                const validSamples = samples.length;
+		                avgUpload = Math.round((avgUpload / validSamples) * 10) / 10;
+		                avgDownload = Math.round((avgDownload / validSamples) * 10) / 10;
+		                
+		                return {
+		                    upload: avgUpload,
+		                    download: avgDownload
+		                };
+		            } catch (error) {
+		                console.error('网络数据采样失败:', error);
+		                // 失败时返回单次数据
+		                return {
+		                    upload: networkInfo['上传速度(KB/s)'] || null,
+		                    download: networkInfo['下载速度(KB/s)'] || null
+		                };
+		            }
+		        }
+		        
+		        // 更新CPU显示
+		        async function updateCPUInfo(cpuInfo) {
+		            if (cpuInfo.错误) {
+		                document.getElementById('cpu-usage').textContent = '错误';
+		                document.getElementById('cpu-progress').style.width = '0%';
+		                document.getElementById('cpu-status').textContent = cpuInfo.错误;
+		                return null;
+		            }
+		            
+		            // 更新CPU详细信息
+		            document.getElementById('cpu-model').textContent = cpuInfo['型号'] || '未知';
+		            document.getElementById('cpu-threads').textContent = cpuInfo['核心数'] ? 
+		                `${cpuInfo['核心数']}核心 / ${cpuInfo['线程数'] || cpuInfo['核心数']}线程` : '未知';
+		            document.getElementById('cpu-frequency').textContent = cpuInfo['当前频率(GHz)'] ? 
+		                `${cpuInfo['当前频率(GHz)'].toFixed(2)} GHz` : '未知';
+		            
+		            // 显示核心数
+		            document.getElementById('cpu-cores').textContent = `核心数: ${cpuInfo['核心数'] || '未知'}`;
+		            
+		            // 进行多次采样以提高准确性
+		            const sampledData = await sampleCPUData(cpuInfo);
+		            
+		            // 更新用户/系统/空闲率显示
+		            document.getElementById('cpu-user').textContent = sampledData.user !== null ? 
+		                `${sampledData.user}%` : '--%';
+		            document.getElementById('cpu-system').textContent = sampledData.system !== null ? 
+		                `${sampledData.system}%` : '--%';
+		            
+		            // 计算空闲率
+		            const idleRate = sampledData.user !== null && sampledData.system !== null ? 
+		                Math.round((100 - sampledData.user - sampledData.system) * 10) / 10 : null;
+		            document.getElementById('cpu-idle').textContent = idleRate !== null ? 
+		                `${idleRate}%` : '--%';
+		            
+		            // 更新总体使用率显示
+		            const usage = sampledData.usage;
+		            document.getElementById('cpu-usage').textContent = `${usage}%`;
+		            document.getElementById('cpu-progress').style.width = `${usage}%`;
+		            
+		            // 根据使用率设置颜色
+		            let statusClass = 'text-success', statusText = '正常';
+		            if (usage > 80) {
+		                statusClass = 'text-danger';
+		                statusText = '高负载';
+		            } else if (usage > 50) {
+		                statusClass = 'text-warning';
+		                statusText = '中等负载';
+		            }
+		            
+		            document.getElementById('cpu-status').className = statusClass;
+		            document.getElementById('cpu-status').textContent = statusText;
+		            
+		            // 根据使用率设置进度条颜色
+		            if (usage > 80) {
+		                document.getElementById('cpu-progress').className = 'progress-bar bg-danger';
+		            } else if (usage > 50) {
+		                document.getElementById('cpu-progress').className = 'progress-bar bg-warning';
+		            } else {
+		                document.getElementById('cpu-progress').className = 'progress-bar bg-primary';
+		            }
+		            
+		            return sampledData;
+		        }
+		        
+		        // 更新内存显示
+		        function updateMemoryInfo(memoryInfo) {
+		            if (memoryInfo.错误) {
+		                document.getElementById('memory-usage').textContent = '错误';
+		                document.getElementById('memory-progress').style.width = '0%';
+		                document.getElementById('memory-details').textContent = memoryInfo.错误;
+		                return null;
+		            }
+		            
+		            const usage = memoryInfo['总体使用率(%)'];
+		            const used = memoryInfo['已用(GB)'];
+		            const total = memoryInfo['总量(GB)'];
+		            
+		            document.getElementById('memory-usage').textContent = `${usage}%`;
+		            document.getElementById('memory-progress').style.width = `${usage}%`;
+		            document.getElementById('memory-details').textContent = `已用: ${used} GB / 总量: ${total} GB`;
+		            
+		            // 根据使用率设置颜色
+		            if (usage > 80) {
+		                document.getElementById('memory-progress').className = 'progress-bar bg-danger';
+		            } else if (usage > 50) {
+		                document.getElementById('memory-progress').className = 'progress-bar bg-warning';
+		            } else {
+		                document.getElementById('memory-progress').className = 'progress-bar bg-secondary';
+		            }
+		            
+		            return usage;
+		        }
+		        
+		        // 更新网络状态显示 - 新增
+		        async function updateNetworkInfo(networkInfo) {
+		            if (networkInfo.错误) {
+		                document.getElementById('network-status').textContent = '错误';
+		                document.getElementById('upload-speed').textContent = '--';
+		                document.getElementById('download-speed').textContent = '--';
+		                document.getElementById('network-interface').textContent = networkInfo.错误;
+		                return null;
+		            }
+		            
+		            // 更新总流量统计
+		            document.getElementById('total-upload').textContent = networkInfo['总上传(MB)'] ? 
+		                networkInfo['总上传(MB)'].toFixed(2) : '--';
+		            document.getElementById('total-download').textContent = networkInfo['总下载(MB)'] ? 
+		                networkInfo['总下载(MB)'].toFixed(2) : '--';
+		            
+		            // 更新接口数量
+		            const interfaces = networkInfo['网络接口'] || [];
+		            document.getElementById('total-interfaces').textContent = interfaces.length;
+		            
+		            // 采样网络速度数据
+		            const sampledData = await sampleNetworkData(networkInfo);
+		            
+		            // 更新实时速度显示
+		            document.getElementById('upload-speed').textContent = sampledData.upload !== null ? 
+		                sampledData.upload.toFixed(1) : '--';
+		            document.getElementById('download-speed').textContent = sampledData.download !== null ? 
+		                sampledData.download.toFixed(1) : '--';
+		            
+		            // 更新主要网络接口
+		            const primaryInterface = interfaces.length > 0 ? interfaces[0] : null;
+		            document.getElementById('network-interface').textContent = primaryInterface ? 
+		                `接口: ${primaryInterface.name}` : '接口: 未知';
+		            
+		            // 更新网络状态
+		            const statusText = networkInfo['状态'] || (interfaces.length > 0 ? '已连接' : '未连接');
+		            document.getElementById('network-status').textContent = statusText;
+		            
+		            // 根据状态设置颜色
+		            let statusClass = 'text-success';
+		            if (statusText === '断开连接' || statusText === '未连接') {
+		                statusClass = 'text-danger';
+		            } else if (statusText === '连接中') {
+		                statusClass = 'text-warning';
+		            }
+		            document.getElementById('network-status').className = statusClass;
+		            
+		            // 更新网络接口表格
+		            updateNetworkInterfacesTable(interfaces);
+		            
+		            return {
+		                upload: sampledData.upload,
+		                download: sampledData.download
+		            };
+		        }
+		        
+		        // 更新网络接口表格 - 新增
+		        function updateNetworkInterfacesTable(interfaces) {
+		            const tableBody = document.getElementById('network-interfaces-table-body');
+		            tableBody.innerHTML = '';
+		            
+		            if (!interfaces || interfaces.length === 0) {
+		                tableBody.innerHTML = `
+		                    <tr>
+		                        <td colspan="5" class="py-4 text-center text-light-dark">
+		                            未检测到网络接口
+		                        </td>
+		                    </tr>
+		                `;
+		                return;
+		            }
+		            
+		            // 为每个网络接口创建表格行
+		            interfaces.forEach(iface => {
+		                const row = document.createElement('tr');
+		                
+		                // 设置状态样式
+		                let statusClass = 'text-success';
+		                let statusText = iface.status || '未知';
+		                
+		                if (statusText.toLowerCase() === 'down' || statusText === '断开') {
+		                    statusClass = 'text-danger';
+		                    statusText = '断开';
+		                } else if (statusText.toLowerCase() === 'up' || statusText === '连接') {
+		                    statusClass = 'text-success';
+		                    statusText = '连接';
+		                } else {
+		                    statusClass = 'text-warning';
+		                }
+		                
+		                row.innerHTML = `
+		                    <td class="py-3 px-4"><div class="font-medium">${iface.name || '未知'}</div></td>
+		                    <td class="py-3 px-4"><div>${iface.ip || '无'}</div></td>
+		                    <td class="py-3 px-4"><div>${iface.mac || '未知'}</div></td>
+		                    <td class="py-3 px-4"><div class="${statusClass}">${statusText}</div></td>
+		                    <td class="py-3 px-4"><div>${iface.speed || '未知'}</div></td>
+		                `;
+		                tableBody.appendChild(row);
+		            });
+		        }
+		        
+		        // 初始化端口分页控制
+		        function initPortPagination() {
+		            // 绑定分页按钮事件
+		            document.getElementById('prev-page').addEventListener('click', () => {
+		                if (portPagination.currentPage > 1) {
+		                    portPagination.currentPage--;
+		                    renderPortPage();
+		                }
+		            });
+		            
+		            document.getElementById('next-page').addEventListener('click', () => {
+		                if (portPagination.currentPage < portPagination.totalPages) {
+		                    portPagination.currentPage++;
+		                    renderPortPage();
+		                }
+		            });
+		        }
+		        
+		        // 计算分页信息
+		        function calculatePagination(totalItems) {
+		            portPagination.totalItems = totalItems;
+		            portPagination.totalPages = Math.max(1, Math.ceil(totalItems / portPagination.itemsPerPage));
+		            
+		            // 如果当前页超出总页数，重置为最后一页
+		            if (portPagination.currentPage > portPagination.totalPages) {
+		                portPagination.currentPage = portPagination.totalPages;
+		            }
+		            
+		            updatePaginationUI();
+		        }
+		        
+		        // 更新分页UI状态
+		        function updatePaginationUI() {
+		            // 更新页码显示
+		            document.getElementById('current-page').textContent = portPagination.currentPage;
+		            document.getElementById('total-pages').textContent = portPagination.totalPages;
+		            document.getElementById('ports-total-count').textContent = portPagination.totalItems;
+		            
+		            // 更新显示范围
+		            const start = (portPagination.currentPage - 1) * portPagination.itemsPerPage + 1;
+		            const end = Math.min(start + portPagination.itemsPerPage - 1, portPagination.totalItems);
+		            document.getElementById('ports-showing-range').textContent = `${start}-${end}`;
+		            
+		            // 更新按钮状态
+		            document.getElementById('prev-page').disabled = portPagination.currentPage <= 1;
+		            document.getElementById('next-page').disabled = portPagination.currentPage >= portPagination.totalPages;
+		            
+		            // 显示或隐藏分页控件
+		            if (portPagination.totalItems <= portPagination.itemsPerPage) {
+		                document.getElementById('ports-pagination').classList.add('hidden');
+		            } else {
+		                document.getElementById('ports-pagination').classList.remove('hidden');
+		            }
+		        }
+		        
+		        // 渲染当前页的端口数据
+		        function renderPortPage() {
+		            const tableBody = document.getElementById('ports-table-body');
+		            tableBody.innerHTML = '';
+		            
+		            // 计算当前页的起始和结束索引
+		            const startIndex = (portPagination.currentPage - 1) * portPagination.itemsPerPage;
+		            const endIndex = Math.min(startIndex + portPagination.itemsPerPage, portPagination.allPorts.length);
+		            
+		            // 获取当前页的数据
+		            const currentPorts = portPagination.allPorts.slice(startIndex, endIndex);
+		            
+		            // 渲染当前页的端口数据
+		            currentPorts.forEach(([port, count, status]) => {
+		                const row = document.createElement('tr');
+		                
+		                // 构建状态分布HTML
+		                let statusHtml = '';
+		                if (status) {
+		                    for (const [statusKey, statusCount] of Object.entries(status)) {
+		                        // 获取中文状态名
+		                        const chineseStatus = connectionStatusMap[statusKey] || statusKey;
+		                        
+		                        // 根据状态设置不同颜色
+		                        let statusClass = '';
+		                        switch(statusKey) {
+		                            case 'LISTEN': statusClass = 'bg-primary/10 text-primary'; break;
+		                            case 'ESTABLISHED': statusClass = 'bg-success/10 text-success'; break;
+		                            case 'TIME_WAIT': statusClass = 'bg-warning/10 text-warning'; break;
+		                            default: statusClass = 'bg-gray-100 text-light-dark';
+		                        }
+		                        
+		                        statusHtml += `<span class="inline-block px-2 py-0.5 rounded-full text-xs mr-1 ${statusClass}">
+		                            ${chineseStatus}: ${statusCount}
+		                        </span>`;
+		                    }
+		                }
+		                
+		                row.innerHTML = `
+		                    <td class="py-3 px-4"><div class="font-medium">${port}</div></td>
+		                    <td class="py-3 px-4"><div class="${count > 10 ? 'text-warning' : ''}">${count}</div></td>
+		                    <td class="py-3 px-4"><div class="flex flex-wrap">${statusHtml}</div></td>
+		                `;
+		                tableBody.appendChild(row);
+		            });
+		            
+		            // 更新分页UI
+		            updatePaginationUI();
+		        }
+		        
+		        // 更新端口监控显示
+		        function updatePortMonitoring(portInfo) {
+		            const tableBody = document.getElementById('ports-table-body');
+		            tableBody.innerHTML = '';
+		            
+		            // 重置分页数据
+		            portPagination.allPorts = [];
+		            portPagination.currentPage = 1;
+		            
+		            if (portInfo.错误) {
+		                tableBody.innerHTML = `
+		                    <tr>
+		                        <td colspan="3" class="py-4 text-center text-danger">
+		                            ${portInfo.错误}
+		                            ${portInfo.提示 ? `<div class="text-xs mt-1">${portInfo.提示}</div>` : ''}
+		                        </td>
+		                    </tr>
+		                `;
+		                // 隐藏分页控件
+		                document.getElementById('ports-pagination').classList.add('hidden');
+		                document.getElementById('total-ports').textContent = '0';
+		                return;
+		            }
+		            
+		            document.getElementById('total-connections').textContent = portInfo['总连接数'];
+		            
+		            const ports = portInfo['端口连接数'];
+		            const portStatus = portInfo['端口状态统计'];
+		            const portCount = Object.keys(ports).length;
+		            
+		            document.getElementById('total-ports').textContent = portCount;
+		            
+		            // 如果没有端口数据
+		            if (portCount === 0) {
+		                tableBody.innerHTML = `
+		                    <tr>
+		                        <td colspan="3" class="py-4 text-center text-light-dark">
+		                            没有检测到活跃端口连接
+		                        </td>
+		                    </tr>
+		                `;
+		                // 隐藏分页控件
+		                document.getElementById('ports-pagination').classList.add('hidden');
+		                return;
+		            }
+		            
+		            // 存储所有端口数据用于分页
+		            for (const [port, count] of Object.entries(ports)) {
+		                portPagination.allPorts.push([port, count, portStatus[port] || {}]);
+		            }
+		            
+		            // 计算分页
+		            calculatePagination(portCount);
+		            
+		            // 渲染第一页
+		            renderPortPage();
+		        }
+		        
+		        // 从API获取监控数据 - 增加了网络数据获取
+		        async function fetchMonitorData() {
+		            try {
+		                const response = await fetch(MONITOR_API);
+		                
+		                if (!response.ok) {
+		                    throw new Error(`HTTP错误: ${response.status}`);
+		                }
+		                
+		                const data = await response.json();
+		                
+		                if (data.状态 === '成功') {
+		                    // 更新系统信息
+		                    document.getElementById('last-update').textContent = data.时间戳;
+		                    
+		                    // 更新CPU信息（带采样）
+		                    const cpuData = await updateCPUInfo(data['CPU信息'] || {});
+		                    
+		                    // 更新内存信息
+		                    const memoryUsage = updateMemoryInfo(data['内存信息'] || {});
+		                    
+		                    // 更新网络信息（新增）
+		                    const networkData = await updateNetworkInfo(data['网络信息'] || {});
+		                    
+		                    // 更新端口监控
+		                    updatePortMonitoring(data['端口监控'] || {});
+		                    
+		                    // 更新刷新间隔
+		                    if (data['建议刷新间隔(秒)']) {
+		                        refreshInterval = data['建议刷新间隔(秒)'] * 1000;
+		                        document.getElementById('refresh-interval').textContent = `${data['建议刷新间隔(秒)']}秒`;
+		                    }
+		                    
+		                    // 更新图表 - 包含网络数据
+		                    if (cpuData && memoryUsage !== null && networkData) {
+		                        updateCharts({
+		                            cpuUsage: cpuData.usage,
+		                            cpuUser: cpuData.user,
+		                            cpuSystem: cpuData.system,
+		                            cpuCores: cpuData.cores,
+		                            memoryUsage: memoryUsage,
+		                            networkUpload: networkData.upload,
+		                            networkDownload: networkData.download
+		                        });
+		                    }
+		                    
+		                    return true;
+		                } else {
+		                    throw new Error(data['错误信息'] || '获取数据失败');
+		                }
+		            } catch (error) {
+		                console.error('获取监控数据失败:', error);
+		                return false;
+		            }
+		        }
+		        
+		        // 检查健康状态
+		        async function checkHealthStatus() {
+		            try {
+		                const response = await fetch(HEALTH_API);
+		                if (!response.ok) {
+		                    throw new Error(`服务不可用: ${response.status}`);
+		                }
+		                
+		                const data = await response.json();
+		                return true;
+		            } catch (error) {
+		                console.error('健康检查失败:', error);
+		                return false;
+		            }
+		        }
+		        
+		        // 设置自动刷新
+		        function setupAutoRefresh() {
+		            if (refreshIntervalId) {
+		                clearInterval(refreshIntervalId);
+		            }
+		            
+		            refreshIntervalId = setInterval(async () => {
+		                await fetchMonitorData();
+		            }, refreshInterval);
+		        }
+		        
+		        // 页面加载完成后初始化 - 增加了网络相关初始化
+		        document.addEventListener('DOMContentLoaded', async () => {
+		            try {
+		                // 初始化服务器地址显示
+		                initServerAddressDisplay();
+		                
+		                // 初始化端口分页
+		                initPortPagination();
+		                
+		                // 绑定图表模式切换事件
+		                document.getElementById('cpu-chart-mode').addEventListener('change', (e) => {
+		                    CPU_MONITOR_CONFIG.chartMode = e.target.value;
+		                    initCharts(); // 重新初始化图表以切换模式
+		                });
+		                
+		                // 等待DOM完全准备好再初始化图表
+		                setTimeout(() => {
+		                    initCharts();
+		                }, 100);
+		                
+		                // 绑定服务器地址编辑按钮事件
+		                document.getElementById('edit-server-btn').addEventListener('click', switchToEditMode);
+		                
+		                // 绑定取消按钮事件
+		                document.getElementById('cancel-server-btn').addEventListener('click', cancelEditMode);
+		                
+		                // 绑定保存按钮事件
+		                document.getElementById('save-server-btn').addEventListener('click', saveServerAddress);
+		                
+		                // 输入框按Enter键保存，Esc键取消
+		                document.getElementById('server-address-input').addEventListener('keydown', (e) => {
+		                    if (e.key === 'Enter') {
+		                        saveServerAddress();
+		                    } else if (e.key === 'Escape') {
+		                        cancelEditMode();
+		                    }
+		                });
+		                
+		                // 绑定刷新按钮事件
+		                document.getElementById('refresh-btn').addEventListener('click', async () => {
+		                    const btn = document.getElementById('refresh-btn');
+		                    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i>';
+		                    
+		                    // 显示加载状态
+		                    document.getElementById('cpu-chart-loading').classList.remove('hidden');
+		                    document.getElementById('memory-chart-loading').classList.remove('hidden');
+		                    document.getElementById('network-chart-loading').classList.remove('hidden');
+		                    
+		                    await fetchMonitorData();
+		                    
+		                    // 恢复按钮状态
+		                    setTimeout(() => {
+		                        btn.innerHTML = '<i class="fa fa-refresh"></i>';
+		                    }, 500);
+		                });
+		                
+		                // 初始连接
+		                showConnectionStatus('连接中...', 'warning');
+		                const isHealthy = await checkHealthStatus();
+		                
+		                if (isHealthy) {
+		                    await fetchMonitorData();
+		                    setupAutoRefresh();
+		                    showConnectionStatus('已连接', 'success');
+		                } else {
+		                    await fetchMonitorData();
+		                    showConnectionStatus('连接失败', 'error');
+		                }
+		            } catch (error) {
+		                console.error('初始化失败:', error);
+		                // 隐藏加载状态
+		                document.getElementById('cpu-chart-loading').classList.add('hidden');
+		                document.getElementById('memory-chart-loading').classList.add('hidden');
+		                document.getElementById('network-chart-loading').classList.add('hidden');
+		            }
+		        });
+				function normalizeServerAddress(address) {
+				    if (!address) return '';
+				    
+				    // 先去除首尾空格
+				    const trimmed = address.trim();
+				    
+				    // 检查是否已包含协议头
+				    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+				        return trimmed;
+				    }
+				    
+				    // 自动添加http协议头（默认http，可根据需求调整为https）
+				    return `http://${trimmed}`;
+				}
+				
+				// 修改保存服务器地址函数，使用标准化处理
+				function saveServerAddress() {
+				    let inputValue = document.getElementById('server-address-input').value;
+				    // 先标准化地址（自动补全协议头）
+				    let newAddress = normalizeServerAddress(inputValue);
+				    
+				    // 验证地址格式
+				    if (!newAddress) {
+				        alert('服务器地址不能为空');
+				        return;
+				    }
+				    
+				    if (!validateServerAddress(newAddress)) {
+				        alert('服务器地址格式不正确，请检查');
+				        return;
+				    }
+				    
+				    // 如果地址没有变化，无需处理
+				    if (newAddress === API_BASE_URL) {
+				        switchToDisplayMode();
+				        return;
+				    }
+				    
+				    // 更新地址并保存到本地存储（后续逻辑保持不变）
+				    const oldAddress = API_BASE_URL;
+				    API_BASE_URL = newAddress;
+				    MONITOR_API = `${API_BASE_URL}/api/light-monitor`;
+				    HEALTH_API = `${API_BASE_URL}/api/health`;
+				    
+				    localStorage.setItem('serverAddress', API_BASE_URL);
+				    document.getElementById('server-address-display').textContent = API_BASE_URL;
+				    
+				    switchToDisplayMode();
+				    showConnectionStatus('切换服务器中...', 'warning');
+				    clearExistingData();
+				    dynamicallySwitchServer();
+				}
+				
+				// 为输入框添加失焦时的自动补全提示（增强用户体验）
+				function initServerAddressEvents() {
+					const addressInput = document.getElementById('server-address-input');
+					
+					// 移除失焦时的提示逻辑，保留其他可能的事件处理（如果有的话）
+					// 仅保留输入框聚焦相关的基础功能，不添加提示
+				}
+		
+				// 初始化时仍然调用该函数，但内部已无提示逻辑
+				function initServerAddressDisplay() {
+					document.getElementById('server-address-display').textContent = API_BASE_URL;
+					document.getElementById('server-address-input').value = API_BASE_URL;
+					// 初始化地址输入框事件（已移除提示）
+					initServerAddressEvents();
+				}
+	</script>
 </body>
 </html>
